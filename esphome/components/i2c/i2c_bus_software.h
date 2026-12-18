@@ -8,9 +8,10 @@
 
 namespace esphome::i2c {
 
-/// Bit-banged I2C controller for LibreTiny chips without an Arduino Wire implementation (BK72xx).
+/// Bit-banged I2C controller for LibreTiny chips without a hardware I2C driver (BK72xx, RTL8710B).
 /// SDA and SCL can be any two GPIO pins; both lines are driven open-drain style (pulled low or released),
 /// so the bus needs pull-ups (the internal pull-up is enabled while released).
+/// RTL8720C uses the hardware controller in RTL87xxI2CBus instead.
 class SoftwareI2CBus final : public I2CBus, public Component {
  public:
   void setup() override;
