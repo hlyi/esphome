@@ -14,8 +14,12 @@ from . import CONF_KASA_SWITCH_ID, KasaSwitchComponent
 DEPENDENCIES = ["kasa_switch"]
 
 CONF_ENABLE = "enable"
+CONF_FLOOR_REFERENCE = "floor_reference"
 CONF_INITIAL_DELAY = "initial_delay"
 CONF_SINGLE_STEP_RATE = "single_step_rate"
+FLOOR_REFERENCE_MIN = 1000
+FLOOR_REFERENCE_MAX = 7700
+FLOOR_REFERENCE_DEFAULT = 5582
 
 kasa_switch_ns = cg.esphome_ns.namespace("kasa_switch")
 KasaSwitchLight = kasa_switch_ns.class_(
@@ -62,6 +66,9 @@ CONFIG_SCHEMA = light.BRIGHTNESS_ONLY_LIGHT_SCHEMA.extend(
         cv.Optional(CONF_RATE, default="5%"): cv.All(
             cv.percentage, cv.positive_not_null_float
         ),
+        cv.Optional(
+            CONF_FLOOR_REFERENCE, default=FLOOR_REFERENCE_DEFAULT
+        ): cv.int_range(min=FLOOR_REFERENCE_MIN, max=FLOOR_REFERENCE_MAX),
         cv.Optional(CONF_SINGLE_STEP_RATE): cv.All(
             cv.percentage, cv.positive_not_null_float
         ),
@@ -80,6 +87,7 @@ async def to_code(config: ConfigType) -> None:
     await cg.register_component(var, config)
     hub = await cg.get_variable(config[CONF_KASA_SWITCH_ID])
     cg.add(var.set_hub(hub))
+    cg.add(hub.set_floor_reference(config[CONF_FLOOR_REFERENCE]))
     cg.add(var.set_dim_rate(config[CONF_RATE]))
     if (single_step_rate := config.get(CONF_SINGLE_STEP_RATE)) is not None:
         cg.add(var.set_dim_single_step_rate(single_step_rate))
