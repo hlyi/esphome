@@ -32,6 +32,10 @@ bool KasaSwitchComponent::send_command(uint8_t reg, uint16_t value, uint8_t *rep
     ESP_LOGW(TAG, "I2C command 0x%02X failed", reg);
     return false;
   }
+  // Debug logging of the I2C frames, disabled after the polling fix.
+  // ESP_LOGD(TAG, "I2C TX %02X %04X RX %02X %02X %02X %02X %02X", reg, value, buffer[0], buffer[1],
+  //          reply_size > 2 ? buffer[2] : 0, reply_size > 3 ? buffer[3] : 0,
+  //          reply_size > 4 ? buffer[4] : 0);
 
   uint8_t checksum = CHECKSUM_XOR;
   for (size_t i = 0; i + 1 < reply_size; i++)
@@ -78,10 +82,38 @@ void KasaSwitchLight::setup() {
     return;
   if (!this->setup_check(this->hub_->send_command(REG_FLOOR, this->hub_->get_floor_reference())))
     return;
-  if (!this->setup_check(this->hub_->send_command(REG_INITIAL_BRIGHTNESS, this->off_cycles_table_[0])))
+  // Debug check of the floor readback, disabled after the polling fix.
+  // uint8_t floor_reply[REPLY_SIZE];
+  // if (this->hub_->send_command(REG_READ_FLOOR, 0x0000, floor_reply, sizeof(floor_reply))) {
+  //   const uint16_t floor_readback =
+  //       (static_cast<uint16_t>(floor_reply[2] & 0x7F) << 7) | (floor_reply[3] & 0x7F);
+  //   ESP_LOGI(TAG, "Floor reference set to %u, device reads %u", this->hub_->get_floor_reference(),
+  //            floor_readback);
+  // }
+  this->last_output_value_ = this->off_cycles_table_[0];
+  if (!this->setup_check(this->hub_->send_command(REG_INITIAL_BRIGHTNESS, this->last_output_value_)))
     return;
   if (!this->setup_check(this->hub_->send_command(REG_LED_INDICATOR, (LED_MODE_OFF << 8) | 1)))
     return;
+  this->set_interval(POLL_STATUS_INTERVAL_ID, POLL_STATUS_INTERVAL_MS, [this]() { this->poll_status_(); });
+  this->set_interval(POLL_TIMING_INTERVAL_ID, POLL_TIMING_INTERVAL_MS, [this]() { this->poll_timing_(); });
+}
+
+void KasaSwitchLight::poll_status_() { this->hub_->send_command(REG_POLL_STATUS, 0x0100); }
+
+void KasaSwitchLight::poll_timing_() {
+  uint8_t reply[REPLY_SIZE];
+  if (!this->hub_->send_command(REG_READ_FLOOR, 0x0000, reply, sizeof(reply)))
+    return;
+  const uint16_t timing = (static_cast<uint16_t>(reply[2] & 0x7F) << 7) | (reply[3] & 0x7F);
+  if (timing != NO_MAINS_TIMING)
+    return;
+  // Without mains the device needs the floor calibration and current output again, as the original firmware does.
+  if (!this->hub_->send_command(REG_FLOOR, this->hub_->get_floor_reference()))
+    return;
+  this->set_timeout(FLOOR_REAPPLY_TIMEOUT_ID, FLOOR_REAPPLY_DELAY_MS, [this]() {
+    this->hub_->send_command(REG_SET_OUTPUT, this->last_output_value_);
+  });
 }
 
 void KasaSwitchLight::dump_config() {
@@ -114,10 +146,11 @@ void KasaSwitchLight::write_state(light::LightState *state) {
   }
 
   this->pending_level_ = this->last_level_;
-  if (!this->hub_->send_command(REG_SET_BRIGHTNESS, off_cycles)) {
+  if (!this->hub_->send_command(REG_SET_OUTPUT, off_cycles)) {
     this->status_set_warning(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
     return;
   }
+  this->last_output_value_ = off_cycles;
 
   this->set_timeout(INDICATOR_TIMEOUT_ID, INDICATOR_DELAY_MS,
                     [this]() { this->send_indicator_(this->pending_mode_, this->pending_level_); });

@@ -11,7 +11,9 @@
 namespace esphome::kasa_switch {
 
 static constexpr uint8_t REG_GET_VERSION = 0xF9;
-static constexpr uint8_t REG_SET_BRIGHTNESS = 0x05;
+static constexpr uint8_t REG_READ_FLOOR = 0xFD;
+static constexpr uint8_t REG_SET_OUTPUT = 0x01;
+static constexpr uint8_t REG_POLL_STATUS = 0xFA;
 static constexpr uint8_t REG_LED_INDICATOR = 0xF7;
 static constexpr uint16_t DEFAULT_FLOOR_REFERENCE = 0x15CE;
 static constexpr uint32_t INDICATOR_DELAY_MS = 25;
@@ -70,16 +72,25 @@ class KasaSwitchLight final : public light::LightOutput, public Component {
   static constexpr uint8_t REG_INITIAL_BRIGHTNESS = 0x0A;
 
   static constexpr uint16_t MIN_OFF_CYCLES = 500;
+  static constexpr uint16_t NO_MAINS_TIMING = 7800;
   static constexpr uint8_t MAX_LEVEL = 7;
   static constexpr float BRIGHTNESS_GAMMA = 2.46168f;
+  static constexpr uint32_t POLL_STATUS_INTERVAL_MS = 2000;
+  static constexpr uint32_t POLL_TIMING_INTERVAL_MS = 5000;
+  static constexpr uint32_t FLOOR_REAPPLY_DELAY_MS = 25;
 
   static constexpr uint32_t INDICATOR_TIMEOUT_ID = 0;
   static constexpr uint32_t DIM_INITIAL_DELAY_ID = 1;
   static constexpr uint32_t DIM_INTERVAL_ID = 2;
+  static constexpr uint32_t POLL_STATUS_INTERVAL_ID = 3;
+  static constexpr uint32_t POLL_TIMING_INTERVAL_ID = 4;
+  static constexpr uint32_t FLOOR_REAPPLY_TIMEOUT_ID = 5;
 
   uint16_t off_cycles_for_brightness(float brightness) const;
   void build_off_cycles_table_();
   void send_indicator_(uint8_t mode, uint8_t level);
+  void poll_status_();
+  void poll_timing_();
   void set_dim_ramp_(bool enable, bool up);
   void start_dim_ramp_timer_();
   bool dim_step_(float step_rate);
@@ -96,6 +107,7 @@ class KasaSwitchLight final : public light::LightOutput, public Component {
   uint8_t pending_mode_{0x80};
   uint8_t pending_level_{1};
   uint8_t last_level_{1};
+  uint16_t last_output_value_{0};
 };
 
 class KasaSwitchVersionTextSensor final : public text_sensor::TextSensor,
