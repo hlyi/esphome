@@ -1,9 +1,9 @@
-#include "tplink_hs220.h"
+#include "kasa_switch.h"
 #include <cmath>
 #include <cstdio>
 #include "esphome/core/log.h"
 
-namespace esphome::tplink_hs220 {
+namespace esphome::kasa_switch {
 
 static constexpr uint8_t LED_MODE_ON = 0x01;
 static constexpr uint8_t LED_MODE_OFF = 0x80;
@@ -12,9 +12,14 @@ static constexpr uint8_t REPLY_ECHO_VERSION = 0x79;
 static constexpr uint8_t REPLY_ECHO_VOLTAGE = 0x7D;
 static constexpr float VOLTAGE_SCALE = 0.01f;
 
-ESPHOME_LOG_TAG(TAG, "tplink_hs220");
+ESPHOME_LOG_TAG(TAG, "kasa_switch");
 
-bool send_command(i2c::I2CDevice *device, uint8_t reg, uint16_t value, uint8_t *reply, size_t reply_size) {
+void KasaSwitchComponent::dump_config() {
+  ESP_LOGCONFIG(TAG, "Kasa Switch:");
+  LOG_I2C_DEVICE(this);
+}
+
+bool KasaSwitchComponent::send_command(uint8_t reg, uint16_t value, uint8_t *reply, size_t reply_size) {
   uint8_t frame[4];
   frame[0] = reg;
   frame[1] = static_cast<uint8_t>(value >> 8);
@@ -23,7 +28,7 @@ bool send_command(i2c::I2CDevice *device, uint8_t reg, uint16_t value, uint8_t *
 
   uint8_t local_reply[VERSION_REPLY_SIZE];
   uint8_t *buffer = reply != nullptr ? reply : local_reply;
-  const auto err = device->write_read(frame, sizeof(frame), buffer, reply_size);
+  const auto err = this->write_read(frame, sizeof(frame), buffer, reply_size);
   if (err != i2c::ERROR_OK) {
     ESP_LOGW(TAG, "I2C command 0x%02X failed", reg);
     return false;
@@ -39,35 +44,34 @@ bool send_command(i2c::I2CDevice *device, uint8_t reg, uint16_t value, uint8_t *
   return true;
 }
 
-light::LightTraits TPLinkHS220Light::get_traits() {
+light::LightTraits KasaSwitchLight::get_traits() {
   auto traits = light::LightTraits();
   traits.set_supported_color_modes({light::ColorMode::BRIGHTNESS});
   return traits;
 }
 
-void TPLinkHS220Light::send_indicator_(uint8_t mode, uint8_t level) {
+void KasaSwitchLight::send_indicator_(uint8_t mode, uint8_t level) {
   const uint16_t value = (static_cast<uint16_t>(mode) << 8) | level;
-  const bool ok = send_command(this, REG_LED_INDICATOR, value);
+  const bool ok = this->hub_->send_command(REG_LED_INDICATOR, value);
   this->status_comm_result(ok);
 }
 
-void TPLinkHS220Light::setup() {
+void KasaSwitchLight::setup() {
   // Init sequence observed on the device: version, config, floor calibration, then OFF state.
-  if (!this->setup_check(send_command(this, REG_GET_VERSION, 0x0000)))
+  if (!this->setup_check(this->hub_->send_command(REG_GET_VERSION, 0x0000)))
     return;
-  if (!this->setup_check(send_command(this, REG_SET_CONFIG, 0x0A3C)))
+  if (!this->setup_check(this->hub_->send_command(REG_SET_CONFIG, 0x0A3C)))
     return;
-  if (!this->setup_check(send_command(this, REG_FLOOR, FLOOR_OFF_CYCLES)))
+  if (!this->setup_check(this->hub_->send_command(REG_FLOOR, FLOOR_OFF_CYCLES)))
     return;
-  if (!this->setup_check(send_command(this, REG_INITIAL_BRIGHTNESS, OFF_CYCLES_OFF)))
+  if (!this->setup_check(this->hub_->send_command(REG_INITIAL_BRIGHTNESS, OFF_CYCLES_OFF)))
     return;
-  if (!this->setup_check(send_command(this, REG_LED_INDICATOR, (LED_MODE_OFF << 8) | 1)))
+  if (!this->setup_check(this->hub_->send_command(REG_LED_INDICATOR, (LED_MODE_OFF << 8) | 1)))
     return;
 }
 
-void TPLinkHS220Light::dump_config() {
-  ESP_LOGCONFIG(TAG, "TP-Link HS220 Light:");
-  LOG_I2C_DEVICE(this);
+void KasaSwitchLight::dump_config() {
+  ESP_LOGCONFIG(TAG, "Kasa Switch Light:");
 }
 
 static uint16_t level_off_cycles(uint8_t level) {
@@ -90,7 +94,7 @@ static uint16_t level_off_cycles(uint8_t level) {
   }
 }
 
-void TPLinkHS220Light::write_state(light::LightState *state) {
+void KasaSwitchLight::write_state(light::LightState *state) {
   // Use the raw brightness. The device off-cycle curve already applies the non-linear response.
   float brightness = state->current_values.get_brightness();
 
@@ -112,7 +116,7 @@ void TPLinkHS220Light::write_state(light::LightState *state) {
   }
 
   this->pending_level_ = this->last_level_;
-  if (!send_command(this, REG_SET_BRIGHTNESS, off_cycles)) {
+  if (!this->hub_->send_command(REG_SET_BRIGHTNESS, off_cycles)) {
     this->status_set_warning(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
     return;
   }
@@ -121,9 +125,9 @@ void TPLinkHS220Light::write_state(light::LightState *state) {
                     [this]() { this->send_indicator_(this->pending_mode_, this->pending_level_); });
 }
 
-void TPLinkHS220VersionTextSensor::setup() {
+void KasaSwitchVersionTextSensor::setup() {
   uint8_t reply[VERSION_REPLY_SIZE];
-  if (!this->setup_check(send_command(this, REG_GET_VERSION, 0x0000, reply, sizeof(reply))))
+  if (!this->setup_check(this->hub_->send_command(REG_GET_VERSION, 0x0000, reply, sizeof(reply))))
     return;
   if (!this->setup_check(reply[0] == REPLY_STATUS && reply[1] == REPLY_ECHO_VERSION,
                          LOG_STR("Unexpected version reply")))
@@ -134,16 +138,15 @@ void TPLinkHS220VersionTextSensor::setup() {
   this->publish_state(version);
 }
 
-void TPLinkHS220VersionTextSensor::dump_config() {
-  ESP_LOGCONFIG(TAG, "TP-Link HS220 Version:");
-  LOG_I2C_DEVICE(this);
+void KasaSwitchVersionTextSensor::dump_config() {
+  ESP_LOGCONFIG(TAG, "Kasa Switch Version:");
 }
 
-void TPLinkHS220VoltageSensor::setup() { this->update(); }
+void KasaSwitchVoltageSensor::setup() { this->update(); }
 
-void TPLinkHS220VoltageSensor::update() {
+void KasaSwitchVoltageSensor::update() {
   uint8_t reply[REPLY_SIZE];
-  if (!send_command(this, REG_GET_VOLTAGE, 0x0000, reply)) {
+  if (!this->hub_->send_command(REG_GET_VOLTAGE, 0x0000, reply)) {
     this->status_set_warning(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
     return;
   }
@@ -158,10 +161,9 @@ void TPLinkHS220VoltageSensor::update() {
   this->status_clear_warning();
 }
 
-void TPLinkHS220VoltageSensor::dump_config() {
-  ESP_LOGCONFIG(TAG, "TP-Link HS220 Voltage:");
-  LOG_I2C_DEVICE(this);
+void KasaSwitchVoltageSensor::dump_config() {
+  ESP_LOGCONFIG(TAG, "Kasa Switch Voltage:");
   LOG_UPDATE_INTERVAL(this);
 }
 
-}  // namespace esphome::tplink_hs220
+}  // namespace esphome::kasa_switch

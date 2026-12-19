@@ -7,7 +7,7 @@
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/core/component.h"
 
-namespace esphome::tplink_hs220 {
+namespace esphome::kasa_switch {
 
 static constexpr uint8_t REG_GET_VERSION = 0xF9;
 static constexpr uint8_t REG_GET_VOLTAGE = 0xFD;
@@ -15,12 +15,19 @@ static constexpr uint8_t CHECKSUM_XOR = 0x33;
 static constexpr size_t REPLY_SIZE = 5;
 static constexpr size_t VERSION_REPLY_SIZE = 6;
 
-/// Send a 3-byte command frame and read the reply. If reply is given, the reply_size reply bytes are stored in it.
-bool send_command(i2c::I2CDevice *device, uint8_t reg, uint16_t value, uint8_t *reply = nullptr,
-                  size_t reply_size = REPLY_SIZE);
-
-class TPLinkHS220Light final : public light::LightOutput, public Component, public i2c::I2CDevice {
+class KasaSwitchComponent final : public Component, public i2c::I2CDevice {
  public:
+  void dump_config() override;
+
+  /// Send a 3-byte command frame and read the reply. If reply is given, the reply_size reply bytes are stored in it.
+  bool send_command(uint8_t reg, uint16_t value, uint8_t *reply = nullptr,
+                    size_t reply_size = REPLY_SIZE);
+};
+
+class KasaSwitchLight final : public light::LightOutput, public Component {
+ public:
+  void set_hub(KasaSwitchComponent *hub) { this->hub_ = hub; }
+
   light::LightTraits get_traits() override;
   void setup() override;
   void dump_config() override;
@@ -42,26 +49,35 @@ class TPLinkHS220Light final : public light::LightOutput, public Component, publ
 
   void send_indicator_(uint8_t mode, uint8_t level);
 
+  KasaSwitchComponent *hub_{nullptr};
   uint8_t pending_mode_{0x80};
   uint8_t pending_level_{1};
   uint8_t last_level_{1};
 };
 
-class TPLinkHS220VersionTextSensor final : public text_sensor::TextSensor,
-                                           public Component,
-                                           public i2c::I2CDevice {
+class KasaSwitchVersionTextSensor final : public text_sensor::TextSensor,
+                                          public Component {
  public:
+  void set_hub(KasaSwitchComponent *hub) { this->hub_ = hub; }
+
   void setup() override;
   void dump_config() override;
+
+ protected:
+  KasaSwitchComponent *hub_{nullptr};
 };
 
-class TPLinkHS220VoltageSensor final : public sensor::Sensor,
-                                       public PollingComponent,
-                                       public i2c::I2CDevice {
+class KasaSwitchVoltageSensor final : public sensor::Sensor,
+                                      public PollingComponent {
  public:
+  void set_hub(KasaSwitchComponent *hub) { this->hub_ = hub; }
+
   void setup() override;
   void update() override;
   void dump_config() override;
+
+ protected:
+  KasaSwitchComponent *hub_{nullptr};
 };
 
-}  // namespace esphome::tplink_hs220
+}  // namespace esphome::kasa_switch
