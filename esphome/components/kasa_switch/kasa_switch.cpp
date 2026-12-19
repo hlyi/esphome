@@ -138,6 +138,91 @@ void KasaSwitchLight::write_state(light::LightState *state) {
                     [this]() { this->send_indicator_(this->pending_mode_, this->pending_level_); });
 }
 
+void KasaSwitchLight::dim_up(bool enable) { this->set_dim_ramp_(enable, true); }
+
+void KasaSwitchLight::dim_down(bool enable) { this->set_dim_ramp_(enable, false); }
+
+void KasaSwitchLight::set_dim_ramp_(bool enable, bool up) {
+  const bool pending_delay = this->cancel_timeout(DIM_INITIAL_DELAY_ID);
+  this->cancel_interval(DIM_INTERVAL_ID);
+  const DimDirection direction = this->dim_direction_;
+  this->dim_direction_ = DimDirection::DIM_DIRECTION_NONE;
+
+  if (!enable) {
+    // A release during the initial delay is a short press: make one step at the larger rate.
+    if (pending_delay && direction != DimDirection::DIM_DIRECTION_NONE) {
+      this->dim_direction_ = direction;
+      this->dim_step_(this->dim_single_step_rate_);
+      this->dim_direction_ = DimDirection::DIM_DIRECTION_NONE;
+    }
+    return;
+  }
+
+  if (this->state_ == nullptr || !this->state_->remote_values.is_on() || this->dim_rate_ <= 0.0f ||
+      this->dim_interval_ms_ == 0)
+    return;
+
+  this->dim_direction_ = up ? DimDirection::DIM_DIRECTION_UP : DimDirection::DIM_DIRECTION_DOWN;
+  if (this->dim_initial_delay_ms_ == 0) {
+    this->start_dim_ramp_timer_();
+  } else {
+    this->set_timeout(DIM_INITIAL_DELAY_ID, this->dim_initial_delay_ms_,
+                      [this]() { this->start_dim_ramp_timer_(); });
+  }
+}
+
+void KasaSwitchLight::start_dim_ramp_timer_() {
+  if (this->dim_direction_ == DimDirection::DIM_DIRECTION_NONE)
+    return;
+  if (this->dim_step_(this->dim_rate_)) {
+    this->set_interval(DIM_INTERVAL_ID, this->dim_interval_ms_,
+                       [this]() { this->dim_step_(this->dim_rate_); });
+  }
+}
+
+bool KasaSwitchLight::dim_step_(float step_rate) {
+  if (this->state_ == nullptr) {
+    this->stop_dim_ramp_();
+    return false;
+  }
+
+  const bool up = this->dim_direction_ == DimDirection::DIM_DIRECTION_UP;
+  const auto &values = this->state_->remote_values;
+  if (!values.is_on()) {
+    this->stop_dim_ramp_();
+    return false;
+  }
+  const float current = values.get_brightness();
+  const float next = current + (up ? step_rate : -step_rate);
+
+  if (next <= 0.0f) {
+    auto call = this->state_->make_call();
+    call.set_state(false);
+    call.set_transition_length(0);
+    call.perform();
+    this->stop_dim_ramp_();
+    return false;
+  }
+
+  const bool at_max = next >= 1.0f;
+  auto call = this->state_->make_call();
+  call.set_state(true);
+  call.set_brightness(at_max ? 1.0f : next);
+  call.set_transition_length(0);
+  call.perform();
+  if (at_max) {
+    this->stop_dim_ramp_();
+    return false;
+  }
+  return true;
+}
+
+void KasaSwitchLight::stop_dim_ramp_() {
+  this->cancel_timeout(DIM_INITIAL_DELAY_ID);
+  this->cancel_interval(DIM_INTERVAL_ID);
+  this->dim_direction_ = DimDirection::DIM_DIRECTION_NONE;
+}
+
 void KasaSwitchVersionTextSensor::setup() {
   uint8_t reply[VERSION_REPLY_SIZE];
   if (!this->setup_check(this->hub_->send_command(REG_GET_VERSION, 0x0000, reply, sizeof(reply))))

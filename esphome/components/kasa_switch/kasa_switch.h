@@ -29,11 +29,30 @@ class KasaSwitchLight final : public light::LightOutput, public Component {
   void set_hub(KasaSwitchComponent *hub) { this->hub_ = hub; }
 
   light::LightTraits get_traits() override;
+  void setup_state(light::LightState *state) override { this->state_ = state; }
   void setup() override;
   void dump_config() override;
   void write_state(light::LightState *state) override;
 
+  /// Start or stop a brightness ramp up.
+  void dim_up(bool enable);
+  /// Start or stop a brightness ramp down.
+  void dim_down(bool enable);
+
+  void set_dim_rate(float rate) { this->dim_rate_ = rate; }
+  void set_dim_single_step_rate(float rate) { this->dim_single_step_rate_ = rate; }
+  void set_dim_interval_ms(uint32_t interval_ms) { this->dim_interval_ms_ = interval_ms; }
+  void set_dim_initial_delay_ms(uint32_t initial_delay_ms) {
+    this->dim_initial_delay_ms_ = initial_delay_ms;
+  }
+
  protected:
+  enum class DimDirection : uint8_t {
+    DIM_DIRECTION_NONE,
+    DIM_DIRECTION_UP,
+    DIM_DIRECTION_DOWN,
+  };
+
   static constexpr uint8_t REG_SET_BRIGHTNESS = 0x05;
   static constexpr uint8_t REG_LED_INDICATOR = 0xF7;
   static constexpr uint8_t REG_SET_CONFIG = 0xFB;
@@ -46,11 +65,23 @@ class KasaSwitchLight final : public light::LightOutput, public Component {
   static constexpr uint32_t INDICATOR_DELAY_MS = 25;
 
   static constexpr uint32_t INDICATOR_TIMEOUT_ID = 0;
+  static constexpr uint32_t DIM_INITIAL_DELAY_ID = 1;
+  static constexpr uint32_t DIM_INTERVAL_ID = 2;
 
   static uint16_t off_cycles_for_brightness(float brightness);
   void send_indicator_(uint8_t mode, uint8_t level);
+  void set_dim_ramp_(bool enable, bool up);
+  void start_dim_ramp_timer_();
+  bool dim_step_(float step_rate);
+  void stop_dim_ramp_();
 
+  light::LightState *state_{nullptr};
   KasaSwitchComponent *hub_{nullptr};
+  float dim_rate_{0.05f};
+  float dim_single_step_rate_{0.1f};
+  uint32_t dim_interval_ms_{100};
+  uint32_t dim_initial_delay_ms_{500};
+  DimDirection dim_direction_{DimDirection::DIM_DIRECTION_NONE};
   uint8_t pending_mode_{0x80};
   uint8_t pending_level_{1};
   uint8_t last_level_{1};
