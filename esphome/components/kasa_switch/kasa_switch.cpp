@@ -12,6 +12,7 @@ static constexpr uint8_t REPLY_STATUS = 0x40;
 static constexpr uint8_t REPLY_ECHO_VERSION = 0x79;
 static constexpr uint8_t REPLY_ECHO_VOLTAGE = 0x7D;
 static constexpr float VOLTAGE_SCALE = 0.01f;
+static constexpr float MIN_BRIGHTNESS = 1.0f / 255.0f;
 
 ESPHOME_LOG_TAG(TAG, "kasa_switch");
 
@@ -195,22 +196,14 @@ bool KasaSwitchLight::dim_step_(float step_rate) {
   const float current = values.get_brightness();
   const float next = current + (up ? step_rate : -step_rate);
 
-  if (next <= 0.0f) {
-    auto call = this->state_->make_call();
-    call.set_state(false);
-    call.set_transition_length(0);
-    call.perform();
-    this->stop_dim_ramp_();
-    return false;
-  }
-
-  const bool at_max = next >= 1.0f;
+  const bool at_min = !up && next <= MIN_BRIGHTNESS;
+  const bool at_max = up && next >= 1.0f;
   auto call = this->state_->make_call();
   call.set_state(true);
-  call.set_brightness(at_max ? 1.0f : next);
+  call.set_brightness(at_min ? MIN_BRIGHTNESS : at_max ? 1.0f : next);
   call.set_transition_length(0);
   call.perform();
-  if (at_max) {
+  if (at_min || at_max) {
     this->stop_dim_ramp_();
     return false;
   }
