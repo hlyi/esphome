@@ -47,6 +47,7 @@ class KasaSwitchLight final : public light::LightOutput, public Component {
 
   static constexpr uint32_t INDICATOR_TIMEOUT_ID = 0;
 
+  static uint16_t off_cycles_for_brightness(float brightness);
   void send_indicator_(uint8_t mode, uint8_t level);
 
   KasaSwitchComponent *hub_{nullptr};

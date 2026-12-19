@@ -1,6 +1,7 @@
 #include "kasa_switch.h"
 #include <cmath>
 #include <cstdio>
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
 namespace esphome::kasa_switch {
@@ -13,6 +14,34 @@ static constexpr uint8_t REPLY_ECHO_VOLTAGE = 0x7D;
 static constexpr float VOLTAGE_SCALE = 0.01f;
 
 ESPHOME_LOG_TAG(TAG, "kasa_switch");
+
+// Off-cycle values for brightness 0..255, from a degree-6 fit through the 7 captured levels
+// (5582 at 0.1%, 5287 at 16.7%, 4933 at 33.3%, 4402 at 50%, 3753 at 66.7%, 2868 at 83.3%, 500 at 100%).
+// Index 0 is the OFF state (5583, one above the floor).
+static constexpr uint16_t OFF_CYCLES_TABLE[256] PROGMEM = {
+  5583, 5576, 5569, 5561, 5554, 5546, 5539, 5532, 5524, 5517, 5510, 5503,
+  5496, 5489, 5482, 5475, 5468, 5461, 5454, 5447, 5440, 5433, 5426, 5419,
+  5413, 5406, 5399, 5392, 5386, 5379, 5372, 5366, 5359, 5352, 5345, 5339,
+  5332, 5325, 5318, 5312, 5305, 5298, 5291, 5284, 5277, 5270, 5263, 5256,
+  5249, 5242, 5235, 5227, 5220, 5213, 5205, 5198, 5190, 5182, 5175, 5167,
+  5159, 5151, 5143, 5135, 5127, 5118, 5110, 5102, 5093, 5084, 5076, 5067,
+  5058, 5049, 5040, 5030, 5021, 5012, 5002, 4992, 4983, 4973, 4963, 4953,
+  4942, 4932, 4922, 4911, 4901, 4890, 4879, 4868, 4857, 4846, 4835, 4823,
+  4812, 4800, 4788, 4777, 4765, 4753, 4741, 4728, 4716, 4704, 4691, 4679,
+  4666, 4653, 4640, 4627, 4614, 4601, 4588, 4575, 4561, 4548, 4534, 4521,
+  4507, 4493, 4479, 4465, 4451, 4437, 4423, 4409, 4395, 4381, 4366, 4352,
+  4337, 4323, 4308, 4294, 4279, 4264, 4250, 4235, 4220, 4205, 4190, 4175,
+  4160, 4145, 4130, 4115, 4100, 4084, 4069, 4054, 4039, 4023, 4008, 3992,
+  3977, 3961, 3946, 3930, 3914, 3899, 3883, 3867, 3851, 3835, 3819, 3803,
+  3787, 3771, 3754, 3738, 3721, 3705, 3688, 3671, 3654, 3637, 3620, 3603,
+  3585, 3568, 3550, 3532, 3514, 3496, 3477, 3459, 3440, 3420, 3401, 3381,
+  3361, 3341, 3321, 3300, 3279, 3257, 3235, 3213, 3190, 3167, 3144, 3120,
+  3095, 3070, 3045, 3019, 2993, 2965, 2938, 2909, 2880, 2851, 2820, 2789,
+  2757, 2724, 2691, 2656, 2621, 2585, 2547, 2509, 2470, 2430, 2388, 2346,
+  2302, 2257, 2211, 2163, 2114, 2064, 2012, 1959, 1904, 1848, 1790, 1730,
+  1669, 1606, 1540, 1474, 1405, 1334, 1261, 1186, 1108, 1029, 947, 862,
+  776, 686, 595, 500,
+};
 
 void KasaSwitchComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "Kasa Switch:");
@@ -74,24 +103,11 @@ void KasaSwitchLight::dump_config() {
   ESP_LOGCONFIG(TAG, "Kasa Switch Light:");
 }
 
-static uint16_t level_off_cycles(uint8_t level) {
-  // Off-cycle curve from the protocol analysis. Smaller values are brighter.
-  switch (level) {
-    case 1:
-      return 0x15CE;  // 5582, dimmest ON
-    case 2:
-      return 0x14A7;  // 5287
-    case 3:
-      return 0x1345;  // 4933
-    case 4:
-      return 0x1132;  // 4402
-    case 5:
-      return 0x0EA9;  // 3753
-    case 6:
-      return 0x0B34;  // 2868
-    default:
-      return 0x01F4;  // 500, brightest
-  }
+uint16_t KasaSwitchLight::off_cycles_for_brightness(float brightness) {
+  if (brightness <= 0.0f)
+    return progmem_read_uint16(&OFF_CYCLES_TABLE[0]);
+  const uint8_t index = brightness >= 1.0f ? 255 : static_cast<uint8_t>(lroundf(brightness * 255.0f));
+  return progmem_read_uint16(&OFF_CYCLES_TABLE[index]);
 }
 
 void KasaSwitchLight::write_state(light::LightState *state) {
@@ -105,12 +121,9 @@ void KasaSwitchLight::write_state(light::LightState *state) {
   } else {
     if (brightness > 1.0f)
       brightness = 1.0f;
-    uint8_t level = static_cast<uint8_t>(ceilf(brightness * MAX_LEVEL));
-    if (level < 1)
-      level = 1;
-    if (level > MAX_LEVEL)
-      level = MAX_LEVEL;
-    off_cycles = level_off_cycles(level);
+    off_cycles = off_cycles_for_brightness(brightness);
+    // Nearest level to the brightness. Any brightness above 0 maps to at least level 1.
+    const uint8_t level = static_cast<uint8_t>(1 + lroundf(brightness * (MAX_LEVEL - 1)));
     this->last_level_ = level;
     this->pending_mode_ = LED_MODE_ON;
   }
